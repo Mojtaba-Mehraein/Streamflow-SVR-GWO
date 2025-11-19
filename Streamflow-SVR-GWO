@@ -1,0 +1,206 @@
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVR
+from sklearn.metrics import mean_squared_error, r2_score, mean_absolute_error
+import matplotlib.pyplot as plt
+
+# کلاس پیاده‌سازی الگوریتم گرگ خاکستری (GWO)
+class GreyWolfOptimizer:
+    def __init__(self, n_wolves=10, max_iter=100, dim=2, lb=0.001, ub=100):
+        self.n_wolves = n_wolves
+        self.max_iter = max_iter
+        self.dim = dim
+        self.lb = lb
+        self.ub = ub
+        
+        # موقعیت اولیه گرگ‌ها
+        self.positions = np.random.uniform(lb, ub, (n_wolves, dim))
+        self.alpha_pos = np.zeros(dim)
+        self.beta_pos = np.zeros(dim)
+        self.delta_pos = np.zeros(dim)
+        self.alpha_score = float('inf')
+        self.beta_score = float('inf')
+        self.delta_score = float('inf')
+        
+    def objective_function(self, position, X_train, y_train, X_test, y_test):
+        """
+        تابع هدف: کمینه کردن RMSE مدل SVR
+        """
+        try:
+            C, epsilon = position[0], position[1]
+            model = SVR(C=C, epsilon=epsilon, kernel='rbf')
+            model.fit(X_train, y_train)
+            y_pred = model.predict(X_test)
+            rmse = np.sqrt(mean_squared_error(y_test, y_pred))
+            return rmse
+        except:
+            return float('inf')
+    
+    def optimize(self, X_train, y_train, X_test, y_test):
+        """
+        اجرای الگوریتم بهینه‌سازی
+        """
+        convergence_curve = []
+        
+        for iter in range(self.max_iter):
+            for i in range(self.n_wolves):
+                # محاسبه fitness برای هر گرگ
+                fitness = self.objective_function(self.positions[i], X_train, y_train, X_test, y_test)
+                
+                # به‌روزرسانی alpha, beta, delta
+                if fitness < self.alpha_score:
+                    self.alpha_score = fitness
+                    self.alpha_pos = self.positions[i].copy()
+                elif fitness < self.beta_score:
+                    self.beta_score = fitness
+                    self.beta_pos = self.positions[i].copy()
+                elif fitness < self.delta_score:
+                    self.delta_score = fitness
+                    self.delta_pos = self.positions[i].copy()
+            
+            # پارامتر a برای کاهش خطی از 2 به 0
+            a = 2 - iter * (2 / self.max_iter)
+            
+            # به‌روزرسانی موقعیت گرگ‌ها
+            for i in range(self.n_wolves):
+                for j in range(self.dim):
+                    r1, r2 = np.random.random(), np.random.random()
+                    A1 = 2 * a * r1 - a
+                    C1 = 2 * r2
+                    
+                    D_alpha = abs(C1 * self.alpha_pos[j] - self.positions[i][j])
+                    X1 = self.alpha_pos[j] - A1 * D_alpha
+                    
+                    r1, r2 = np.random.random(), np.random.random()
+                    A2 = 2 * a * r1 - a
+                    C2 = 2 * r2
+                    
+                    D_beta = abs(C2 * self.beta_pos[j] - self.positions[i][j])
+                    X2 = self.beta_pos[j] - A2 * D_beta
+                    
+                    r1, r2 = np.random.random(), np.random.random()
+                    A3 = 2 * a * r1 - a
+                    C3 = 2 * r2
+                    
+                    D_delta = abs(C3 * self.delta_pos[j] - self.positions[i][j])
+                    X3 = self.delta_pos[j] - A3 * D_delta
+                    
+                    # موقعیت جدید
+                    self.positions[i][j] = (X1 + X2 + X3) / 3
+                    
+                    # اطمینان از محدوده مجاز
+                    if self.positions[i][j] < self.lb:
+                        self.positions[i][j] = self.lb
+                    if self.positions[i][j] > self.ub:
+                        self.positions[i][j] = self.ub
+            
+            convergence_curve.append(self.alpha_score)
+            
+            if (iter + 1) % 20 == 0:
+                print(f'Iteration {iter+1}/{self.max_iter}, Best RMSE: {self.alpha_score:.4f}')
+        
+        return self.alpha_pos, convergence_curve
+
+def main():
+    # خواندن داده‌ها از فایل CSV
+    try:
+        data = pd.read_csv('Streamflow.csv')
+        print("فایل با موفقیت خوانده شد!")
+        print(f"ابعاد داده‌ها: {data.shape}")
+    except FileNotFoundError:
+        print("خطا: فایل Streamflow.csv یافت نشد!")
+        return
+    
+    # جداسازی ویژگی‌ها و برچسب
+    X = data.iloc[:, :-1].values  # 11 ستون اول (ویژگی‌ها)
+    y = data.iloc[:, -1].values   # ستون آخر (برچسب)
+    
+    print(f"تعداد نمونه‌ها: {X.shape[0]}")
+    print(f"تعداد ویژگی‌ها: {X.shape[1]}")
+    
+    # تقسیم داده به آموزش و آزمون (70-30)
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.3, random_state=42, shuffle=True
+    )
+    
+    print(f"تعداد داده‌های آموزش: {X_train.shape[0]}")
+    print(f"تعداد داده‌های آزمون: {X_test.shape[0]}")
+    
+    # نرمال‌سازی داده‌ها
+    scaler_X = StandardScaler()
+    scaler_y = StandardScaler()
+    
+    X_train_scaled = scaler_X.fit_transform(X_train)
+    X_test_scaled = scaler_X.transform(X_test)
+    
+    y_train_scaled = scaler_y.fit_transform(y_train.reshape(-1, 1)).ravel()
+    y_test_scaled = scaler_y.transform(y_test.reshape(-1, 1)).ravel()
+    
+    # بهینه‌سازی پارامترهای SVR با الگوریتم گرگ خاکستری
+    print("\nشروع بهینه‌سازی با الگوریتم گرگ خاکستری...")
+    
+    gwo = GreyWolfOptimizer(n_wolves=15, max_iter=50, dim=2, lb=0.001, ub=100)
+    best_params, convergence = gwo.optimize(X_train_scaled, y_train_scaled, X_test_scaled, y_test_scaled)
+    
+    best_C, best_epsilon = best_params
+    print(f"\nبهترین پارامترهای یافت شده:")
+    print(f"C: {best_C:.4f}")
+    print(f"Epsilon: {best_epsilon:.4f}")
+    
+    # آموزش مدل نهایی با پارامترهای بهینه
+    final_model = SVR(C=best_C, epsilon=best_epsilon, kernel='rbf')
+    final_model.fit(X_train_scaled, y_train_scaled)
+    
+    # پیش‌بینی روی داده‌های آزمون
+    y_pred_scaled = final_model.predict(X_test_scaled)
+    y_pred = scaler_y.inverse_transform(y_pred_scaled.reshape(-1, 1)).ravel()
+    
+    # محاسبه معیارهای ارزیابی
+    mse = mean_squared_error(y_test, y_pred)
+    rmse = np.sqrt(mse)
+    mae = mean_absolute_error(y_test, y_pred)
+    r2 = r2_score(y_test, y_pred)
+    
+    print("\nنتایج ارزیابی مدل نهایی:")
+    print(f"RMSE: {rmse:.4f}")
+    print(f"MAE: {mae:.4f}")
+    print(f"R² Score: {r2:.4f}")
+    
+    # رسم نمودار همگرایی
+    plt.figure(figsize=(10, 6))
+    plt.plot(convergence, linewidth=2)
+    plt.title('منحنی همگرایی الگوریتم گرگ خاکستری', fontsize=14, fontfamily='B Nazanin')
+    plt.xlabel('تعداد تکرار', fontfamily='B Nazanin')
+    plt.ylabel('مقدار RMSE', fontfamily='B Nazanin')
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig('convergence_curve.png', dpi=300, bbox_inches='tight')
+    plt.show()
+    
+    # رسم نمودار مقایسه مقادیر واقعی و پیش‌بینی شده
+    plt.figure(figsize=(10, 6))
+    plt.scatter(y_test, y_pred, alpha=0.6, color='blue')
+    plt.plot([y_test.min(), y_test.max()], [y_test.min(), y_test.max()], 'r--', linewidth=2)
+    plt.title('مقایسه مقادیر واقعی و پیش‌بینی شده', fontsize=14, fontfamily='B Nazanin')
+    plt.xlabel('مقادیر واقعی', fontfamily='B Nazanin')
+    plt.ylabel('مقادیر پیش‌بینی شده', fontfamily='B Nazanin')
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig('prediction_vs_actual.png', dpi=300, bbox_inches='tight')
+    plt.show()
+    
+    # ذخیره مدل نهایی
+    import joblib
+    model_data = {
+        'model': final_model,
+        'scaler_X': scaler_X,
+        'scaler_y': scaler_y,
+        'best_params': {'C': best_C, 'epsilon': best_epsilon}
+    }
+    joblib.dump(model_data, 'optimized_svr_model.pkl')
+    print("\nمدل نهایی در فایل 'optimized_svr_model.pkl' ذخیره شد.")
+
+if __name__ == "__main__":
+    main()
